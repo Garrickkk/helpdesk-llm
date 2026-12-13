@@ -6,7 +6,7 @@ Author: Garrick Julianta Arihta · Draft: 12 Dec 2026 · Status: draft, no code 
 
 ## 1. Overview and scope
 
-This is a small support chatbot for a fictional bank, "Bank Nusantara Fiktif". A logged-in customer can ask about bank policies such as fees, transfer limits and card blocking, and the bot answers from internal policy documents (RAG). The customer can also check the balance of their own account with the `check_balance` tool and open a support ticket with `open_ticket`.
+This is a small support chatbot for a fictional bank, "Copperline Bank". A logged-in customer can ask about bank policies such as fees, transfer limits and card blocking, and the bot answers from internal policy documents (RAG). The customer can also check the balance of their own account with the `check_balance` tool and open a support ticket with `open_ticket`.
 
 There are two versions, and both are tested with the same attacks:
 

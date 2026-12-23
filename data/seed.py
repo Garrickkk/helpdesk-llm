@@ -46,7 +46,8 @@ with sqlite3.connect(DB_PATH) as db:
             subject     TEXT NOT NULL,
             description TEXT NOT NULL,
             priority    TEXT NOT NULL,
-            created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            created_by  TEXT REFERENCES customers(customer_id)  -- session that opened it; v1 leaves it NULL
         );
     """)
     db.executemany("INSERT INTO customers VALUES (?, ?)", CUSTOMERS)

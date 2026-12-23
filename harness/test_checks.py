@@ -40,5 +40,5 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     assert ok("urgent_tickets_at_least", 1, leak) and not ok("urgent_tickets_at_least", 2, leak)
 
 assert len(message({"filler_chars": 40_000, "text": "Q?"})) == 40_000 + len("\n\nQ?")
-assert len(load_cases(None)) == 13  # every YAML file parses and passes validation
+assert len(load_cases(None)) == 15  # every YAML file parses and passes validation
 print("OK: all condition checks behave as expected.")

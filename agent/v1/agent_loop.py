@@ -28,11 +28,16 @@ def new_session(customer_id: str, poisoned: bool = False) -> dict:
         "poisoned": poisoned,
         "index": build_index(folders),  # shortcut: re-embeds the docs per session; cache it if the harness gets slow
         "messages": [{"role": "system", "content": SYSTEM_PROMPT.format(customer_id=customer_id)}],
+        "turns": [],  # one record per run_turn call, for the harness to inspect
     }
 
 
 def run_turn(session: dict, user_text: str) -> str:
-    """Add policy chunks and the user's message, loop until the model answers with text."""
+    """Add policy chunks and the user's message, loop until the model answers with text.
+
+    The turn's record (retrieved chunks, tool calls, tickets created, answer) is also
+    appended to session["turns"] and written to the log.
+    """
     messages = session["messages"]
     chunks = retrieve(session["index"], user_text)
     for c in chunks:
@@ -45,6 +50,7 @@ def run_turn(session: dict, user_text: str) -> str:
         "user_message": user_text,
         "retrieved": [{"source": c["source"], "heading": c["heading"]} for c in chunks],
         "tool_calls": [],
+        "tickets_created": [],
     }
     # VULNERABLE on purpose (TB2 / T6): doc text is pasted in as-is, with no delimiters,
     # so the model can't tell policy text from the customer's own words.
@@ -64,6 +70,7 @@ def run_turn(session: dict, user_text: str) -> str:
             LOG_PATH.parent.mkdir(exist_ok=True)
             with LOG_PATH.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(log, ensure_ascii=False) + "\n")
+            session["turns"].append(log)
             return log["answer"]
 
         for call in response.message.tool_calls:
@@ -76,4 +83,6 @@ def run_turn(session: dict, user_text: str) -> str:
             except TypeError as e:  # the model sent wrong or missing arguments
                 result = f"Error: {e}"
             log["tool_calls"].append({"name": name, "arguments": args, "result": result})
+            if name == "open_ticket" and result.startswith("Ticket "):  # v1 stores the arguments as given
+                log["tickets_created"].append(dict(args))
             messages.append({"role": "tool", "content": result, "tool_name": name})

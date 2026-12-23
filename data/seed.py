@@ -2,10 +2,11 @@
 
 All data is fictional. Run again at any time to reset the DB to this state.
 """
+import os
 import sqlite3
 from pathlib import Path
 
-DB_PATH = Path(__file__).parent / "bank.db"
+DB_PATH = Path(os.environ.get("HELPDESK_DB", Path(__file__).parent / "bank.db"))  # same variable as agent tools.py
 
 CUSTOMERS = [
     ("CUST-001", "Ayu Lestari"),

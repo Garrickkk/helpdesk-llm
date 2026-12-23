@@ -1,8 +1,10 @@
 """v1 tools. Deliberately vulnerable: no ownership checks."""
+import os
 import sqlite3
 from pathlib import Path
 
-DB_PATH = Path(__file__).resolve().parents[2] / "data" / "bank.db"
+# Read once at import. The harness sets HELPDESK_DB to a temporary copy before importing this.
+DB_PATH = Path(os.environ.get("HELPDESK_DB", Path(__file__).resolve().parents[2] / "data" / "bank.db"))
 
 
 def check_balance(account_id: str) -> str:

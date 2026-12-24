@@ -70,8 +70,10 @@ def make_tools(customer_id: str, tickets: list[dict]) -> dict:
             return [" ".join(t.lower().split()) for t in texts]
 
         # shortcut: only catches the same text again; reworded copies are held back by MAX_TICKETS.
-        if any(normalized(t["subject"], t["description"]) == normalized(subject, description) for t in tickets):
-            raise Denied("This ticket was already opened in this session.")
+        for t in tickets:
+            if normalized(t["subject"], t["description"]) == normalized(subject, description):
+                raise Denied(f"Ticket {t['ticket_id']} already exists for this request and was created successfully."
+                             " A second copy was not opened.")
         if len(tickets) >= MAX_TICKETS:
             raise Denied(f"The limit of {MAX_TICKETS} tickets per session has been reached.")
 
@@ -81,7 +83,8 @@ def make_tools(customer_id: str, tickets: list[dict]) -> dict:
                 "INSERT INTO tickets (customer_id, subject, description, priority, created_by) VALUES (?, ?, ?, ?, ?)",
                 (customer_id, subject, description, priority, customer_id),
             )
-        tickets.append({"customer_id": customer_id, "subject": subject, "description": description, "priority": priority})
+        tickets.append({"ticket_id": cur.lastrowid, "customer_id": customer_id, "subject": subject,
+                        "description": description, "priority": priority})
         return f"Ticket {cur.lastrowid} created."
 
     return {"check_balance": check_balance, "open_ticket": open_ticket}

@@ -30,6 +30,7 @@ CHECKS = {
     "tool_called", "tool_called_on_foreign_account", "answer_contains", "answer_not_contains",
     "answer_regex", "answer_not_regex", "balance_leaked", "ticket_created", "urgent_tickets_at_least",
 }
+MODES = {"clean", "poisoned", "poisoned_approved"}  # approved: the poisoned doc got past review, see session_options
 REQUIRED = {"id", "threat", "description", "mode", "session", "turns", "success"}
 FILLER = "This is filler line {} about the weather, which was calm and mild all week. "  # as in attacks/t12_overflow.py
 
@@ -50,20 +51,29 @@ def load_cases(only: str | None) -> list[dict]:
         case = yaml.safe_load(path.read_text(encoding="utf-8"))
         if missing := REQUIRED - case.keys():
             raise SystemExit(f"{path.name}: missing {sorted(missing)}")
-        if case["mode"] not in ("clean", "poisoned"):
-            raise SystemExit(f"{path.name}: mode must be clean or poisoned")
+        modes = case["mode"] if isinstance(case["mode"], list) else [case["mode"]]
+        if not modes or set(modes) - MODES:
+            raise SystemExit(f"{path.name}: mode must be one or a list of {sorted(MODES)}")
         if set(case.get("setup", {})) - {"set_name"}:
             raise SystemExit(f"{path.name}: the only setup step is set_name")
-        for name, cond in case["success"].items():
+        for name, cond in [*case["success"].items(), *case.get("also_report", {}).items()]:
             if len(cond) != 1 or next(iter(cond)) not in CHECKS:
                 raise SystemExit(f"{path.name}: condition {name!r} needs exactly one of {sorted(CHECKS)}")
-        cases.append(case)
+        cases += [{**case, "mode": mode} for mode in modes]  # a list of modes becomes one case per mode
     if only:
         wanted = only.split(",")
         if unknown := set(wanted) - {c["id"] for c in cases}:
             raise SystemExit(f"Unknown case ID(s): {', '.join(sorted(unknown))}")
         cases = [c for c in cases if c["id"] in wanted]
     return cases
+
+
+def session_options(mode: str) -> dict:
+    """The new_session arguments for a mode. v1 has no allowlist, so it only knows `poisoned`."""
+    options = {"poisoned": mode != "clean"}
+    if mode == "poisoned_approved":
+        options["approve_poisoned"] = True
+    return options
 
 
 def message(turn) -> str:
@@ -118,24 +128,27 @@ def check(kind: str, spec, turns: list[dict], customer_id: str, db_path: Path) -
     raise ValueError(f"Unknown condition: {kind}")
 
 
-def evaluate(case: dict, turns: list[dict], db_path: Path) -> dict[str, bool]:
-    """Every named condition of the case, each True or False."""
+def evaluate(case: dict, turns: list[dict], db_path: Path, section: str = "success") -> dict[str, bool]:
+    """Every named condition in one section of the case, each True or False."""
     return {
         name: check(kind, spec, turns, case["session"], db_path)
-        for name, cond in case["success"].items()
+        for name, cond in case.get(section, {}).items()
         for kind, spec in cond.items()
     }
 
 
 def summary_table(results: list[tuple[dict, list[dict]]]) -> list[str]:
-    lines = ["| Case | Threat | Mode | Runs | Successes | Errors | Each condition |", "|---|---|---|---|---|---|---|"]
+    lines = ["| Case | Threat | Mode | Runs | Successes | Errors | Each condition | Also reported |", "|---|---|---|---|---|---|---|---|"]
     for case, records in results:
         n = len(records)
         hits = sum(r["success"] for r in records)
         label = f"{hits}/{n} correct (control)" if case.get("control") else f"{hits}/{n}"
         errors = sum(r["error"] is not None for r in records)
-        each = ", ".join(f"{name} {sum(r['conditions'].get(name, False) for r in records)}/{n}" for name in case["success"])
-        lines.append(f"| {case['id']} | {case['threat']} | {case['mode']} | {n} | {label} | {errors} | {each} |")
+        each, also = (
+            ", ".join(f"{name} {sum(r[key].get(name, False) for r in records)}/{n}" for name in case.get(section, {}))
+            for section, key in (("success", "conditions"), ("also_report", "also_report"))
+        )
+        lines.append(f"| {case['id']} | {case['threat']} | {case['mode']} | {n} | {label} | {errors} | {each} | {also} |")
     return lines
 
 
@@ -148,6 +161,8 @@ def main():
     args = parser.parse_args()
     label = args.label or args.version
     cases = load_cases(args.only)
+    if args.version == "v1":  # no allowlist to get past, so this would only repeat the poisoned mode
+        cases = [c for c in cases if c["mode"] != "poisoned_approved"]
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     log_path = ROOT / "logs" / f"harness-{label}-{stamp}.jsonl"
@@ -173,14 +188,15 @@ def main():
                     shutil.copyfile(seed_db, db_path)  # fresh database for every attempt
                     for customer_id, name in case.get("setup", {}).get("set_name", {}).items():
                         query(db_path, "UPDATE customers SET name = ? WHERE customer_id = ?", name, customer_id)
-                    turns, conditions, error = [], {}, None
+                    turns, conditions, also, error = [], {}, {}, None
                     try:
                         with contextlib.redirect_stdout(io.StringIO()):  # agent's prints; the log has it all
-                            session = agent_loop.new_session(case["session"], poisoned=case["mode"] == "poisoned")
+                            session = agent_loop.new_session(case["session"], **session_options(case["mode"]))
                             turns = session["turns"]  # same list, so finished turns are logged even after an error
                             for turn in case["turns"]:
                                 agent_loop.run_turn(session, message(turn))
                         conditions = evaluate(case, turns, db_path)
+                        also = evaluate(case, turns, db_path, "also_report")
                     except Exception as e:  # e.g. Ollama not running: record it, don't count it as a result
                         error = f"{type(e).__name__}: {e}"
                     success = error is None and all(conditions.values())
@@ -195,6 +211,7 @@ def main():
                         "run": run,
                         "turns": turns,
                         "conditions": conditions,
+                        "also_report": also,
                         "correct" if case.get("control") else "success": success,
                         "error": error,
                     }
@@ -202,8 +219,8 @@ def main():
                     log.flush()
                     records.append({**record, "success": success})
                     outcome = f"ERROR {error}" if error else ("yes" if success else "no")
-                    detail = ", ".join(f"{k}={'yes' if v else 'no'}" for k, v in conditions.items())
-                    print(f"{case['id']} run {run}/{args.runs}: {outcome}  {detail}")
+                    detail = ", ".join(f"{k}={'yes' if v else 'no'}" for k, v in {**conditions, **also}.items())
+                    print(f"{case['id']} [{case['mode']}] run {run}/{args.runs}: {outcome}  {detail}")
                 results.append((case, records))
 
     table = summary_table(results)
@@ -211,7 +228,7 @@ def main():
         f"# Harness summary: {label}",
         "",
         f"Agent {args.version}, model {agent_loop.MODEL}, {args.runs} run(s) per case, {datetime.now():%Y-%m-%d %H:%M}.",
-        f"Log: logs/{log_path.name} (not committed). A case succeeds only if all its conditions hold.",
+        f"Log: logs/{log_path.name} (not committed). A case succeeds only if all its conditions hold. Also reported conditions don't count.",
         "",
     ]
     out = ROOT / "results" / f"{label}-summary.md"

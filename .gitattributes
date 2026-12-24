@@ -1,0 +1,2 @@
+# The v2 allowlist hashes these files byte for byte, so Git must not change their line endings.
+data/**/*.md text eol=lf

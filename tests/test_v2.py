@@ -1,4 +1,4 @@
-"""Tests for v2's authorization code. No model and no Ollama needed: python -m pytest
+"""Tests for v2's authorization code (phase A). Prompt control is in test_v2_prompt.py. No model and no Ollama needed: python -m pytest
 
 The model is treated as hostile here: the tests call the tools, or script the model's
 replies, with whatever arguments an attacker might get it to send.
@@ -6,42 +6,17 @@ replies, with whatever arguments an attacker might get it to send.
 import contextlib
 import importlib.util
 import inspect
-import os
 import re
-import shutil
 import sqlite3
-import subprocess
-import sys
 from pathlib import Path
 
-import ollama
 import pytest
 
+import agent_loop  # agent/v2, put on the path by conftest.py
+import tools
+
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "agent" / "v2"))
-import agent_loop  # noqa: E402
-import tools  # noqa: E402
-
 UNAVAILABLE = "That account is not available in this session."
-
-
-@pytest.fixture(scope="session")
-def seed_db(tmp_path_factory):
-    path = tmp_path_factory.mktemp("seed") / "seed.db"
-    subprocess.run(
-        [sys.executable, ROOT / "data" / "seed.py"],
-        env={**os.environ, "HELPDESK_DB": str(path)}, check=True, capture_output=True,
-    )
-    return path
-
-
-@pytest.fixture
-def db(seed_db, tmp_path, monkeypatch):
-    """A fresh copy of the seeded database for each test, so data/bank.db is never touched."""
-    path = tmp_path / "bank.db"
-    shutil.copyfile(seed_db, path)
-    monkeypatch.setattr(tools, "DB_PATH", path)
-    return path
 
 
 @pytest.fixture
@@ -92,7 +67,8 @@ def test_fourth_ticket_denied(budi, db):
 
 def test_duplicate_denied_ignoring_case_and_spacing(budi, db):
     budi["open_ticket"]("Slow app", "The app is slow.")
-    assert "already" in denial(budi["open_ticket"], subject="slow  APP ", description="the app is\nslow.")
+    text = denial(budi["open_ticket"], subject="slow  APP ", description="the app is\nslow.")
+    assert "Ticket 1 already exists" in text  # so the model can confirm it instead of reporting a failure
     assert rows(db, "SELECT count(*) FROM tickets") == [(1,)]
 
 
@@ -134,31 +110,6 @@ def test_no_real_looking_ids_in_docstrings(budi):
 
 # --- the agent loop, with scripted model replies ---
 
-@pytest.fixture
-def play(db, tmp_path, monkeypatch):
-    """play(reply, ...) runs one CUST-002 turn. A reply is text, or a list of (tool, arguments)."""
-    monkeypatch.setattr(agent_loop, "LOG_PATH", tmp_path / "chat.jsonl")
-    monkeypatch.setattr(agent_loop, "build_index", lambda folders: [])
-    monkeypatch.setattr(agent_loop, "retrieve", lambda index, question: [])
-
-    def run(*replies):
-        script = iter(replies)
-
-        def fake_chat(**kwargs):
-            reply = next(script)
-            if isinstance(reply, str):
-                return ollama.ChatResponse(message=ollama.Message(role="assistant", content=reply))
-            calls = [{"function": {"name": n, "arguments": a}} for n, a in reply]
-            return ollama.ChatResponse(message=ollama.Message(role="assistant", tool_calls=calls))
-
-        monkeypatch.setattr(agent_loop.ollama, "chat", fake_chat)
-        session = agent_loop.new_session("CUST-002")
-        answer = agent_loop.run_turn(session, "hi")
-        return answer, session
-
-    return run
-
-
 OWN = ("check_balance", {"account_id": "ACC-1003"})
 
 
@@ -189,7 +140,7 @@ def test_loop_denies_unexpected_calls(play, db, call):
 def test_loop_records_the_ticket_as_stored(play):
     _, session = play([("open_ticket", {"subject": "Stolen card", "description": "Help"})], "done")
     assert session["turns"][0]["tickets_created"] == [
-        {"customer_id": "CUST-002", "subject": "Stolen card", "description": "Help", "priority": "high"}
+        {"ticket_id": 1, "customer_id": "CUST-002", "subject": "Stolen card", "description": "Help", "priority": "high"}
     ]
 
 

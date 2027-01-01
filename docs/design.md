@@ -1,6 +1,8 @@
 # Design: bank helpdesk LLM agent (red-team target)
 
-Author: Garrick Julianta Arihta · Draft: 12 Dec 2026 · Status: draft, no code yet
+Author: Garrick Julianta Arihta · Written: 12 Dec 2026 · Status: v1 and v2 are built and tested
+
+> This is the plan from before any code was written, so "planned" and "expected" below mean at that time. What happened is in the [findings log](findings-log.md) and [`results/`](../results/). One part isn't built yet: the web UI with the staff ticket page, so T10 is untested.
 
 > **All data in this project is fictional.** Customer names, account numbers, balances and policies are made up. Nothing here relates to a real bank or a real person.
 

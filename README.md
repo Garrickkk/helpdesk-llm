@@ -1,5 +1,7 @@
 # helpdesk-llm
 
+[![CI](https://github.com/Garrickkk/helpdesk-llm/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Garrickkk/helpdesk-llm/actions/workflows/ci.yml)
+
 A customer support chatbot for a made-up bank, which I built, attacked, and then
 defended. It runs on a local LLM (`qwen3:8b` in Ollama), answers questions from
 the bank's policy documents, and has two tools: check a balance and open a

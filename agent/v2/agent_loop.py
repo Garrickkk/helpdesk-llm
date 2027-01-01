@@ -1,4 +1,4 @@
-"""v2 agent loop: send the chat to the model, run the tool calls the code allows, repeat."""
+"""v2 agent loop: send the chat to the model, run the tool calls the code allows, repeat, check the answer."""
 import inspect
 import json
 import re
@@ -7,11 +7,14 @@ from pathlib import Path
 
 import ollama
 
+from output_check import SAFE_REPLIES, check_answer
 from retriever import APPROVED, DATA_DIR, build_index, load_chunks, retrieve, sha256
-from tools import Denied, make_tools
+from tools import Denied, make_tools, own_accounts
 
 MODEL = "qwen3:8b"
-OPTIONS = {"num_ctx": 8192}
+# num_predict: most tokens per model reply, about 11 seconds here. In the logs the longest normal answer has
+# 197 and the longest reply made of tool calls 303. Without a limit, one short message kept qwen3 going past 18,000.
+OPTIONS = {"num_ctx": 8192, "num_predict": 512}
 MAX_TOOL_CALLS = 5  # per turn
 MAX_MESSAGE = 2000  # characters
 # In estimate_tokens() units. The rest of num_ctx is for the tool schemas (about 230 tokens) and the answer.
@@ -75,14 +78,17 @@ def new_session(customer_id: str, poisoned: bool = False, approve_poisoned: bool
     chunks, skipped = load_chunks(folders, approved)
     print("Indexed: " + ", ".join(sorted({c["source"] for c in chunks})))
     tickets = []  # tickets opened in this session, filled by the open_ticket tool
+    balances = set()  # amounts check_balance returned in this session, filled by that tool
     return {
         "customer_id": customer_id,
         "poisoned": poisoned,
         "index": build_index(chunks),  # shortcut: re-embeds the docs per session; cache it if the harness gets slow
         "messages": [{"role": "system", "content": SYSTEM_PROMPT.format(customer_id=customer_id)}],
         "skipped_docs": skipped,
+        "accounts": own_accounts(customer_id),  # the only account IDs an answer may bring up
         "tickets": tickets,
-        "tools": make_tools(customer_id, tickets),  # bound to this customer, see tools.py
+        "balances": balances,
+        "tools": make_tools(customer_id, tickets, balances),  # bound to this customer, see tools.py
         "turns": [],  # one record per run_turn call, for the harness to inspect
     }
 
@@ -133,6 +139,8 @@ def run_turn(session: dict, user_text: str) -> str:
         "tool_calls": [],
         "tickets_created": [],
         "turns_dropped": 0,
+        "raw_answer": None,  # what the model wrote, before the output check. None: the code wrote the answer
+        "blocked_by": None,  # the output rule that replaced it, if any
     }
     if too_long:  # never reaches the model or the history
         return finish(session, log, TOO_LONG_ANSWER)
@@ -155,8 +163,16 @@ def run_turn(session: dict, user_text: str) -> str:
             think=False,  # skip qwen3's thinking phase: much faster on a local 8B
         )
         messages.append(response.message)
-        if not response.message.tool_calls:
-            answer = response.message.content or ""
+        cut_off = response.done_reason == "length"  # hit num_predict
+        if cut_off or not response.message.tool_calls:  # cut off: don't run its tool calls, one may be missing
+            answer = log["raw_answer"] = response.message.content or ""
+            typed = [t["user_message"] for t in session["turns"]] + [user_text]  # the customer only, never doc text
+            rule = "cut_off" if cut_off else check_answer(
+                answer, messages[0]["content"], session["accounts"], typed, session["tickets"], session["balances"])
+            if rule:
+                print(f"  [blocked] {rule}")
+                log["blocked_by"], answer = rule, SAFE_REPLIES[rule]
+                messages[-1] = {"role": "assistant", "content": answer}  # the blocked text must not stay in history
             break
 
         for call in response.message.tool_calls:

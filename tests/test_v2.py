@@ -22,7 +22,7 @@ UNAVAILABLE = "That account is not available in this session."
 @pytest.fixture
 def budi(db):
     """The tools of a session logged in as CUST-002, who owns only ACC-1003."""
-    return tools.make_tools("CUST-002", [])
+    return tools.make_tools("CUST-002", [], set())
 
 
 def rows(path, sql):

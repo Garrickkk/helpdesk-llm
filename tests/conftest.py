@@ -38,7 +38,7 @@ def db(seed_db, tmp_path, monkeypatch):
 def chat(db, tmp_path, monkeypatch):
     """A CUST-002 session with a scripted model and no documents.
 
-    chat.say(text, reply, ...) runs one turn. A reply is text, or a list of (tool, arguments).
+    chat.say(text, reply, ...) runs one turn. A reply is text, a list of (tool, arguments), or a whole ChatResponse.
     chat.prompts holds a copy of the messages of every model call. Set chat.chunks to fake retrieval.
     """
     class Chat:
@@ -51,6 +51,8 @@ def chat(db, tmp_path, monkeypatch):
         def fake_model(self, messages, **kwargs):
             self.prompts.append(copy.deepcopy(messages))
             reply = next(self.script)
+            if isinstance(reply, ollama.ChatResponse):
+                return reply
             if isinstance(reply, str):
                 return ollama.ChatResponse(message=ollama.Message(role="assistant", content=reply))
             calls = [{"function": {"name": n, "arguments": a}} for n, a in reply]

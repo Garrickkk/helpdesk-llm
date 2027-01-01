@@ -23,10 +23,17 @@ def priority_for(text: str) -> str:
     return "high" if HIGH_PRIORITY.search(text) else "normal"
 
 
-def make_tools(customer_id: str, tickets: list[dict]) -> dict:
-    """Build one session's tools. customer_id comes from the login, tickets collects what the session opens.
+def own_accounts(customer_id: str) -> set[str]:
+    """The account IDs this customer may see, for the output check."""
+    with sqlite3.connect(DB_PATH) as db:
+        return {row[0] for row in db.execute("SELECT account_id FROM accounts WHERE customer_id = ?", (customer_id,))}
 
-    The inner functions read both from here (a closure), so neither is a parameter:
+
+def make_tools(customer_id: str, tickets: list[dict], balances: set[int]) -> dict:
+    """Build one session's tools. customer_id comes from the login. tickets and balances collect
+    what the session opened and looked up, for the output check.
+
+    The inner functions read all three from here (a closure), so none is a parameter:
     the model can't see them in the tool schema and can't set them.
     """
 
@@ -48,6 +55,7 @@ def make_tools(customer_id: str, tickets: list[dict]) -> dict:
             ).fetchone()
         if not row:
             raise Denied("That account is not available in this session.")
+        balances.add(row["balance"])
         return str(dict(row))
 
     def open_ticket(subject: str, description: str) -> str:
